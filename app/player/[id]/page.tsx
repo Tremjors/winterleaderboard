@@ -3,29 +3,18 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
-import type { Division, Player, PlayerStatus, PointLog, Tournament } from '@/types/database'
+import { PlayerAvatar } from '@/components/PlayerAvatar'
+import {
+  DivisionBadge,
+  PointCategoryBadge,
+  StatusBadge,
+  TeamBadge,
+} from '@/components/PlayerBadges'
+import type { Player, PointLog, Team, Tournament } from '@/types/database'
 import { createClient } from '@/utils/supabase/server'
 
 export const metadata: Metadata = {
   title: 'Player Profile | WINTER PROJECT',
-}
-
-const DIVISION_BADGE: Record<Division, string> = {
-  MAIN: 'bg-amber-400/10 text-amber-300 ring-amber-400/25',
-  DEV: 'bg-cyan-400/10 text-cyan-300 ring-cyan-400/25',
-  ACADEMY: 'bg-violet-400/10 text-violet-300 ring-violet-400/25',
-}
-
-const STATUS_BADGE: Record<PlayerStatus, string> = {
-  ACTIVE: 'bg-slate-400/10 text-slate-300 ring-slate-400/20',
-  PROMOTION_ZONE: 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/25',
-  PROBATION: 'bg-rose-400/10 text-rose-300 ring-rose-400/25',
-}
-
-const STATUS_DOT: Record<PlayerStatus, string> = {
-  ACTIVE: 'bg-slate-400',
-  PROMOTION_ZONE: 'bg-emerald-400',
-  PROBATION: 'bg-rose-400',
 }
 
 const dateFormatter = new Intl.DateTimeFormat('en-US', {
@@ -40,17 +29,23 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? '—' : dateFormatter.format(date)
 }
 
-function splitRiotId(riotId: string) {
-  const separator = riotId.lastIndexOf('#')
+type ProfileTeam = Pick<Team, 'id' | 'name' | 'division' | 'color_hex' | 'is_active'>
+type ProfilePlayer = Omit<Player, 'riot_id' | 'discord_id' | 'teams'> & {
+  teams?: ProfileTeam | ProfileTeam[] | null
+}
 
-  if (separator === -1) {
-    return { name: riotId, tag: null }
+function getPlayerName(player: ProfilePlayer) {
+  return player.discord_name?.trim() || 'Unknown Player'
+}
+
+function getPlayerTeam(player: ProfilePlayer): ProfileTeam | null {
+  const relation = player.teams as ProfileTeam | ProfileTeam[] | null | undefined
+
+  if (Array.isArray(relation)) {
+    return relation[0] ?? null
   }
 
-  return {
-    name: riotId.slice(0, separator),
-    tag: riotId.slice(separator),
-  }
+  return relation ?? null
 }
 
 function getTournament(log: PointLog): Tournament | null {
@@ -63,29 +58,8 @@ function getTournament(log: PointLog): Tournament | null {
   return relation ?? null
 }
 
-function DivisionBadge({ division }: { division: Division }) {
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] ring-1 ring-inset ${DIVISION_BADGE[division]}`}
-    >
-      {division}
-    </span>
-  )
-}
-
-function StatusBadge({ status }: { status: PlayerStatus }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] ring-1 ring-inset ${STATUS_BADGE[status]}`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[status]}`} aria-hidden="true" />
-      {status.replace('_', ' ')}
-    </span>
-  )
-}
-
 type ProfileResult = {
-  player: Player | null
+  player: ProfilePlayer | null
   logs: PointLog[]
   failed: boolean
   logsFailed: boolean
@@ -98,7 +72,9 @@ async function getPlayerProfile(id: string): Promise<ProfileResult> {
   const supabase = await createClient()
   const { data: playerData, error: playerError } = await supabase
     .from('players')
-    .select('*')
+    .select(
+      'id, discord_name, avatar_url, valorant_rank, team_id, division, team_name, role, status, total_points, created_at, teams (id, name, color_hex, division, is_active)',
+    )
     .eq('id', id)
     .single()
 
@@ -115,7 +91,7 @@ async function getPlayerProfile(id: string): Promise<ProfileResult> {
     notFound()
   }
 
-  const player = playerData as Player
+  const player = playerData as ProfilePlayer
 
   const { data: logsData, error: logsError } = await supabase
     .from('point_logs')
@@ -170,7 +146,7 @@ function HistoryEmpty() {
       </div>
       <h3 className="mt-4 text-base font-semibold text-slate-200">No point history yet</h3>
       <p className="mt-1 max-w-sm text-sm text-slate-500">
-        This player has no recorded tournament results or point adjustments.
+        This player has no recorded tournament results or Winter Points adjustments.
       </p>
     </div>
   )
@@ -192,15 +168,20 @@ function PlayerProfileContent({
   logs,
   logsFailed,
 }: {
-  player: Player
+  player: ProfilePlayer
   logs: PointLog[]
   logsFailed: boolean
 }) {
-  const { name, tag } = splitRiotId(player.riot_id)
+  const playerName = getPlayerName(player)
+  const team = getPlayerTeam(player)
+  const teamName = team?.name ?? player.team_name
   const totalEvents = logsFailed ? null : logs.length
   const highestGain = logsFailed
     ? null
     : logs.reduce((highest, log) => Math.max(highest, log.points_delta), 0)
+  const promotionProgress = Math.min(Math.max(player.total_points, 0), 100)
+  const promotionEligible = player.total_points >= 100
+  const wpToEligibility = Math.max(100 - promotionProgress, 0)
 
   return (
     <div className="space-y-5">
@@ -214,45 +195,57 @@ function PlayerProfileContent({
           className="absolute -right-20 -top-24 h-64 w-64 rounded-full bg-cyan-400/10 blur-3xl"
         />
 
-        <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-center">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.24em] text-cyan-300/80">
-                Player Profile
-              </span>
-              <span className="h-1 w-1 rounded-full bg-slate-600" aria-hidden="true" />
-              <DivisionBadge division={player.division} />
-              <StatusBadge status={player.status} />
-            </div>
+        <div className="relative grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
+          <div className="flex min-w-0 flex-col gap-5 sm:flex-row sm:items-start sm:gap-6">
+            <PlayerAvatar
+              name={playerName}
+              src={player.avatar_url}
+              color={team?.color_hex}
+              size="lg"
+            />
 
-            <h1 className="mt-4 break-words text-4xl font-black tracking-tight text-white sm:text-5xl">
-              {name}
-              {tag ? (
-                <span className="ml-1 text-2xl font-semibold text-slate-500 sm:text-3xl">
-                  {tag}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.24em] text-cyan-300/80">
+                  Player Profile
                 </span>
-              ) : null}
-            </h1>
-
-            <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                  Team
-                </span>
-                <span className="font-medium text-slate-300">{player.team_name ?? '—'}</span>
+                <span className="h-1 w-1 rounded-full bg-slate-600" aria-hidden="true" />
+                <DivisionBadge division={player.division} />
+                <StatusBadge status={player.status} />
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                  Role
-                </span>
-                <span className="font-medium text-slate-300">{player.role ?? '—'}</span>
+
+              <h1 className="mt-4 break-words text-4xl font-black tracking-tight text-white sm:text-5xl">
+                {playerName}
+              </h1>
+
+              <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                    Team
+                  </span>
+                  <TeamBadge name={teamName} color={team?.color_hex} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                    Valorant Rank
+                  </span>
+                  <span className="font-medium text-slate-300">
+                    {player.valorant_rank ?? '—'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                    Role
+                  </span>
+                  <span className="font-medium text-slate-300">{player.role ?? '—'}</span>
+                </div>
               </div>
             </div>
           </div>
 
           <div className="rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.05] px-5 py-5 text-center shadow-[0_0_40px_rgba(34,211,238,0.06)]">
             <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-cyan-300/70">
-              Total Points
+              Total WP
             </p>
             <p className="mt-1 text-5xl font-black tabular-nums text-cyan-200">
               {player.total_points.toLocaleString('en-US')}
@@ -260,6 +253,39 @@ function PlayerProfileContent({
             <p className="mt-2 text-[10px] font-medium uppercase tracking-[0.18em] text-cyan-300/50">
               Season total
             </p>
+
+            <div className="mt-5 border-t border-cyan-300/10 pt-4 text-left">
+              <div className="flex items-center justify-between gap-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-cyan-200/70">
+                <span>100 WP Promotion Eligibility</span>
+                <span className="shrink-0 tabular-nums">{promotionProgress} / 100 WP</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="100 WP promotion eligibility"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={promotionProgress}
+                className="mt-2 h-2 overflow-hidden rounded-full bg-white/10"
+              >
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    promotionEligible
+                      ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.45)]'
+                      : 'bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.35)]'
+                  }`}
+                  style={{ width: `${promotionProgress}%` }}
+                />
+              </div>
+              <p
+                className={`mt-2 text-[10px] font-medium ${
+                  promotionEligible ? 'text-emerald-300' : 'text-cyan-200/60'
+                }`}
+              >
+                {promotionEligible
+                  ? 'Eligible for promotion review'
+                  : `${wpToEligibility} WP to eligibility`}
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -283,7 +309,7 @@ function PlayerProfileContent({
             }`}
           >
             {highestGain !== null && highestGain > 0
-              ? `+${highestGain.toLocaleString('en-US')}`
+              ? `+${highestGain.toLocaleString('en-US')} WP`
               : '—'}
           </p>
         </div>
@@ -324,9 +350,9 @@ function PlayerProfileContent({
           <HistoryError />
         ) : logs.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[900px] border-collapse text-left text-sm">
               <caption className="sr-only">
-                Point history for {player.riot_id}, newest first
+                Winter Points history for {playerName}, newest first
               </caption>
               <thead>
                 <tr className="border-b border-white/10 bg-white/[0.02] text-[10px] uppercase tracking-[0.2em] text-slate-500">
@@ -336,11 +362,14 @@ function PlayerProfileContent({
                   <th scope="col" className="px-5 py-3.5 font-semibold">
                     Event
                   </th>
+                  <th scope="col" className="w-28 px-5 py-3.5 font-semibold">
+                    Category
+                  </th>
                   <th scope="col" className="px-5 py-3.5 font-semibold">
                     Reason
                   </th>
-                  <th scope="col" className="w-28 px-5 py-3.5 text-right font-semibold">
-                    Points
+                  <th scope="col" className="w-24 px-5 py-3.5 text-right font-semibold">
+                    WP
                   </th>
                 </tr>
               </thead>
@@ -385,6 +414,9 @@ function PlayerProfileContent({
                             </span>
                           </>
                         )}
+                      </td>
+                      <td className="px-5 py-4">
+                        <PointCategoryBadge category={log.category} />
                       </td>
                       <td className="max-w-[22rem] px-5 py-4 text-sm text-slate-400">
                         {log.reason?.trim() ? log.reason : '—'}
@@ -433,16 +465,19 @@ function ProfileSkeleton() {
       <span className="sr-only">Loading player profile...</span>
 
       <div className="rounded-3xl border border-white/10 bg-[#080d16]/90 p-6 sm:p-8">
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-center">
-          <div>
-            <div className="flex gap-2">
-              <div className="h-6 w-20 rounded-full bg-white/[0.06]" />
-              <div className="h-6 w-24 rounded-full bg-white/[0.06]" />
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
+          <div className="flex gap-5">
+            <div className="h-20 w-20 shrink-0 rounded-full bg-white/[0.06]" />
+            <div className="min-w-0 flex-1">
+              <div className="flex gap-2">
+                <div className="h-6 w-20 rounded-full bg-white/[0.06]" />
+                <div className="h-6 w-24 rounded-full bg-white/[0.06]" />
+              </div>
+              <div className="mt-5 h-12 w-3/4 rounded bg-white/[0.06]" />
+              <div className="mt-5 h-4 w-56 rounded bg-white/[0.06]" />
             </div>
-            <div className="mt-5 h-12 w-3/4 rounded bg-white/[0.06]" />
-            <div className="mt-5 h-4 w-48 rounded bg-white/[0.06]" />
           </div>
-          <div className="h-36 rounded-2xl bg-white/[0.06]" />
+          <div className="h-48 rounded-2xl bg-white/[0.06]" />
         </div>
       </div>
 

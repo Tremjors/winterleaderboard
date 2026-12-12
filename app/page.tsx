@@ -1,26 +1,55 @@
 import { io } from 'next/cache'
 import { Suspense } from 'react'
-import { LeaderboardTable } from '@/components/LeaderboardTable'
-import type { Player } from '@/types/database'
+import {
+  LeaderboardTable,
+  type LeaderboardPlayer,
+  type LeaderboardTeam,
+} from '@/components/LeaderboardTable'
+import type { Player, Team } from '@/types/database'
 import { createClient } from '@/utils/supabase/server'
 
-async function getLeaderboard(): Promise<{ players: Player[]; failed: boolean }> {
+type LeaderboardPlayerRow = Omit<Player, 'discord_id' | 'teams'> & {
+  teams: LeaderboardTeam | LeaderboardTeam[] | null
+}
+
+async function getLeaderboard(): Promise<{
+  players: LeaderboardPlayerRow[]
+  teams: Team[]
+  failed: boolean
+}> {
   // Partial Prefetching can resolve cookies() during a runtime prerender. Keep the
   // Supabase request out of every prerender so it only runs for a real request.
   await io()
 
   const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('players')
-    .select('*')
-    .order('total_points', { ascending: false })
+  const [playersResult, teamsResult] = await Promise.all([
+    supabase
+      .from('players')
+      .select(
+        'id, discord_name, avatar_url, riot_id, valorant_rank, team_id, division, team_name, role, status, total_points, created_at, teams (id, name, color_hex, division, is_active)',
+      )
+      .order('total_points', { ascending: false })
+      .order('discord_name', { ascending: true }),
+    supabase
+      .from('teams')
+      .select('id, name, division, color_hex, is_active, created_at')
+      .eq('is_active', true)
+      .order('name', { ascending: true }),
+  ])
 
-  if (error) {
-    console.error('[leaderboard] Supabase query failed:', error.message)
-    return { players: [], failed: true }
+  if (playersResult.error || teamsResult.error) {
+    console.error(
+      '[leaderboard] Supabase query failed:',
+      playersResult.error?.message ?? teamsResult.error?.message,
+    )
+    return { players: [], teams: [], failed: true }
   }
 
-  return { players: (data ?? []) as Player[], failed: false }
+  return {
+    players: (playersResult.data ?? []) as LeaderboardPlayerRow[],
+    teams: (teamsResult.data ?? []) as Team[],
+    failed: false,
+  }
 }
 
 function LeaderboardError() {
@@ -41,13 +70,28 @@ function LeaderboardError() {
 }
 
 async function LeaderboardData() {
-  const { players, failed } = await getLeaderboard()
+  const { players, teams, failed } = await getLeaderboard()
 
   if (failed) {
     return <LeaderboardError />
   }
 
-  return <LeaderboardTable players={players} />
+  const leaderboardPlayers: LeaderboardPlayer[] = players.map((player) => ({
+    id: player.id,
+    display_name:
+      player.discord_name?.trim() || player.riot_id?.trim() || 'Unknown Player',
+    avatar_url: player.avatar_url,
+    valorant_rank: player.valorant_rank,
+    team_id: player.team_id,
+    division: player.division,
+    team_name: player.team_name,
+    role: player.role,
+    status: player.status,
+    total_points: player.total_points,
+    teams: Array.isArray(player.teams) ? (player.teams[0] ?? null) : player.teams,
+  }))
+
+  return <LeaderboardTable players={leaderboardPlayers} teams={teams} />
 }
 
 function LeaderboardSkeleton() {
@@ -70,14 +114,20 @@ function LeaderboardSkeleton() {
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#080d16]/90">
         <div className="border-b border-white/10 p-4 sm:p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="h-10 w-full max-w-xs rounded-xl bg-white/[0.06]" />
             <div className="h-9 w-full max-w-sm rounded-xl bg-white/[0.06]" />
-            <div className="h-10 w-full rounded-xl bg-white/[0.06] lg:max-w-xs" />
+          </div>
+          <div className="mt-4 flex gap-2">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="h-9 w-20 rounded-xl bg-white/[0.06]" />
+            ))}
           </div>
         </div>
         <div className="divide-y divide-white/[0.06]">
           {Array.from({ length: 6 }).map((_, index) => (
             <div key={index} className="flex items-center gap-4 px-5 py-4">
               <div className="h-8 w-10 rounded-lg bg-white/[0.06]" />
+              <div className="h-9 w-9 rounded-full bg-white/[0.06]" />
               <div className="h-4 w-32 rounded bg-white/[0.06] sm:w-44" />
               <div className="ml-auto hidden h-6 w-20 rounded-full bg-white/[0.06] md:block" />
               <div className="h-6 w-16 rounded-full bg-white/[0.06]" />
