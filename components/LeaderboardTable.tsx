@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import type { Division, Player, PlayerStatus } from '@/types/database'
 
@@ -42,13 +43,15 @@ function RiotId({ riotId }: { riotId: string }) {
   const separator = riotId.lastIndexOf('#')
 
   if (separator === -1) {
-    return <span className="font-semibold text-slate-100">{riotId}</span>
+    return <span className="font-semibold">{riotId}</span>
   }
 
   return (
     <span className="whitespace-nowrap">
-      <span className="font-semibold text-slate-100">{riotId.slice(0, separator)}</span>
-      <span className="ml-0.5 text-sm font-medium text-slate-500">{riotId.slice(separator)}</span>
+      <span className="font-semibold">{riotId.slice(0, separator)}</span>
+      <span className="ml-0.5 text-sm font-medium text-slate-500 transition-colors group-hover/player:text-cyan-300/60">
+        {riotId.slice(separator)}
+      </span>
     </span>
   )
 }
@@ -269,7 +272,22 @@ export function LeaderboardTable({ players }: { players: Player[] }) {
                           </div>
                         </td>
                         <td className="px-5 py-4">
-                          <RiotId riotId={player.riot_id} />
+                          <Link
+                            href={`/player/${player.id}`}
+                            className="group/player inline-flex max-w-full items-center gap-1.5 rounded-md text-slate-100 outline-none transition-colors hover:text-cyan-300 hover:underline hover:decoration-cyan-400/40 hover:underline-offset-4 focus-visible:text-cyan-300 focus-visible:ring-2 focus-visible:ring-cyan-400/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#080d16]"
+                          >
+                            <RiotId riotId={player.riot_id} />
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover/player:opacity-100"
+                            >
+                              <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </Link>
                         </td>
                         <td className="px-5 py-4">
                           <span

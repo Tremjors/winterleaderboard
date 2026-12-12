@@ -11,3 +11,20 @@ export interface Player {
   total_points: number;
   created_at: string;
 }
+
+export interface Tournament {
+  id: string;
+  name: string;
+  event_type: string;
+  event_date: string;
+}
+
+export interface PointLog {
+  id: string;
+  player_id: string;
+  tournament_id: string | null;
+  points_delta: number;
+  reason: string;
+  created_at: string;
+  tournaments?: Tournament | null;
+}
